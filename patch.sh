@@ -164,6 +164,14 @@ BLACK = {
     'OPLUS_FEATURE_IOMONITOR',
     'OPLUS_FEATURE_FG_IO_OPT',
     'OPLUS_FEATURE_MM_FEEDBACK',
+    # ---- 第 8 轮新增：实现体在 vendor/oplus，公开树只有调用点 ----
+    'OPLUS_FEATURE_PHOENIX',              # 缺 drivers/soc/oplus/system/oppo_phoenix/oppo_phoenix.h
+    'OPLUS_FEATURE_CHG_BASIC',            # 缺 oplus_gauge/oplus_charger/oplus_vooc 全套
+    'OPLUS_FEATURE_SENSOR',               # 缺 oppo_sensor_devinfo/sensor_devinfo.h
+    'OPLUS_FEATURE_POWERINFO_STANDBY',    # 用 WS_CNT_OTHER，spm 里没定义
+    'OPLUS_FEATURE_VIRTUAL_RESERVE_MEMORY',
+    'OPLUS_FEATURE_MULTI_FREEAREA',
+    'OPLUS_FEATURE_PROCESS_RECLAIM',
 }
 p = 'OplusKernelEnvConfig.mk'
 txt = open(p).read().split('\n')
@@ -249,7 +257,11 @@ p = 'arch/arm64/configs/oppo6771_defconfig'
 s = open(p).read()
 s = re.sub(r'^(CONFIG_(?:OPPO|OPLUS)[A-Z0-9_]*)="?[^"\n]*"?$', r'# \1 is not set', s, flags=re.M)
 # 实现在 vendor 侧、用到了未定义全局变量的功能，必须关
-for c in ('CONFIG_HSKEY_BLOCK',):
+for c in ('CONFIG_HSKEY_BLOCK',
+          'CONFIG_VIRTUAL_RESERVE_MEMORY',
+          'CONFIG_PHYSICAL_ANTI_FRAGMENTATION',
+          'CONFIG_PROCESS_RECLAIM_ENHANCE',
+          'CONFIG_LVTS_DYNAMIC_ENABLE_REBOOT'):
     s = re.sub(r'^%s=.*$' % c, '# %s is not set' % c, s, flags=re.M)
 m = re.search(r'CONFIG_CUSTOM_KERNEL_LCM="([^"]*)"', s)
 vals = m.group(1).split()
@@ -362,3 +374,33 @@ if '%s_lcm_drv,' % drv not in s:
 PY
 
 echo "===== 完成 ====="
+
+echo "===== 11. 电源子系统：vendor 头占位 + 自动桩目录 ====="
+python3 - "$K" <<'PYEOF'
+import os, sys
+os.chdir(sys.argv[1])
+base = 'drivers/power/supply/oplus'
+hdrs = ['oplus_charger.h', 'oplus_gauge.h', 'oplus_vooc.h',
+        'oplus_adapter.h', 'oplus_short.h', 'oplus_voocphy.h',
+        'charger_ic/op_charge.h', 'gauge_ic/oplus_bq27541.h']
+for h in hdrs:
+    p = os.path.join(base, h)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    if not os.path.exists(p):
+        guard = '__A3_STUB_' + h.replace('/', '_').replace('.', '_').upper() + '__'
+        open(p, 'w').write('#ifndef %s\n#define %s\n/* vendor/oplus 未公开，占位；符号由 auto_stub 兜底 */\n#endif\n' % (guard, guard))
+print('  vendor 电源头 %d 个' % len(hdrs))
+
+d = 'drivers/misc/auto_stub'
+os.makedirs(d, exist_ok=True)
+open(os.path.join(d, 'Makefile'), 'w').write('obj-y += stub_syms.o\n')
+if not os.path.exists(os.path.join(d, 'stub_syms.c')):
+    open(os.path.join(d, 'stub_syms.c'), 'w').write('/* 自动生成：缺失符号的弱定义 */\n')
+if not os.path.exists(os.path.join(d, 'Kconfig')):
+    open(os.path.join(d, 'Kconfig'), 'w').write('# placeholder\n')
+mk = 'drivers/misc/Makefile'
+s = open(mk).read()
+if 'auto_stub' not in s:
+    open(mk, 'w').write(s + '\nobj-y += auto_stub/\n')
+print('  auto_stub 就绪')
+PYEOF
