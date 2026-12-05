@@ -1,0 +1,67 @@
+name: build-a3-kernel
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 240
+
+    steps:
+      - name: 取出本仓库
+        uses: actions/checkout@v4
+
+      - name: 安装交叉工具链
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc-aarch64-linux-gnu bc flex bison libssl-dev device-tree-compiler cpio
+
+      - name: 拉取 OPPO 公开内核源码
+        run: |
+          git clone --depth 1 -b oppo/mt6771_r_11 \
+            https://github.com/oppo-source/android_kernel_oppo_mt6771.git k
+          du -sh k
+
+      - name: 打补丁（补桩 + 关私有特性 + 加 A3 屏驱动）
+        run: bash patch.sh k
+
+      - name: 编译
+        run: |
+          cd k
+          set -o pipefail
+          echo "=== defconfig ==="
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- oppo6771_defconfig 2>&1 | tail -5
+          echo "=== 开始编译 ==="
+          date
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -j$(nproc) \
+               KCFLAGS="-Wno-error" Image.gz-dtb > ../build.log 2>&1 || {
+            echo "!!! 编译失败，最后 120 行 !!!"
+            tail -120 ../build.log
+            exit 1
+          }
+          date
+          echo "=== 编译成功 ==="
+          ls -la arch/arm64/boot/Image.gz-dtb
+
+      - name: 上传内核
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernel-a3
+          path: |
+            k/arch/arm64/boot/Image.gz-dtb
+            k/arch/arm64/boot/Image.gz
+            k/arch/arm64/boot/Image
+            k/arch/arm64/boot/dts/mediatek/*.dtb
+          if-no-files-found: error
+
+      - name: 失败时上传日志
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: warn
