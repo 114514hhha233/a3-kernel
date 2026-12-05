@@ -78,7 +78,7 @@ jobs:
           echo "=== defconfig ===" > ../build.log
           set +e
           make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- oppo6771_defconfig >> ../build.log 2>&1
-          for round in 1 2 3 4 5 6; do
+          for round in 1 2 3 4 5 6 7 8 9 10; do
             echo "=== 第 $round 轮编译 $(date) ===" >> ../build.log
             make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -k -j$(nproc) \
                  KCFLAGS="$FLAGS" Image.gz-dtb >> ../build.log 2>&1
