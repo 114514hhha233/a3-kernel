@@ -493,3 +493,25 @@ for c in add:
 open(p, 'w').write(s)
 print('  已关: ' + ', '.join(add))
 PYEOF
+
+echo "===== 15. 占位 stub.c 改成 static，修 vmlinux 链接期 multiple definition ====="
+python3 - <<'PYEOF'
+# 每个占位目录都写了一个全局 int oplus_stub_placeholder;，链接 vmlinux 时全部撞车：
+#   aarch64-linux-gnu-ld: multiple definition of `oplus_stub_placeholder'
+# 改成 static（外加 unused 压警告），各目录产物就互不干扰了。
+import os
+n = 0
+for dp, dn, fn in os.walk('.'):
+    dn[:] = [d for d in dn if d != '.git']
+    if 'stub.c' not in fn:
+        continue
+    p = os.path.join(dp, 'stub.c')
+    s = open(p).read()
+    if 'oplus_stub_placeholder' not in s:
+        continue
+    s = s.replace('int oplus_stub_placeholder;',
+                  'static int __attribute__((unused)) oplus_stub_placeholder;')
+    open(p, 'w').write(s)
+    n += 1
+print('  改写 %d 个 stub.c' % n)
+PYEOF
