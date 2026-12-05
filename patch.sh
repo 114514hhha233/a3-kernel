@@ -58,6 +58,10 @@ grep -rl -- '-Werror' --include=Makefile --include='*.mk' . 2>/dev/null | while 
 done
 echo "  剩余硬 -Werror: $(grep -rn -- '-Werror[^a-z-]' --include=Makefile . 2>/dev/null | wc -l)"
 
+echo "===== 3b. 去掉 ksm_flock 的裸 inline（GCC 不为它生成外部定义）====="
+sed -i 's/^inline void ksm_flock/void ksm_flock/' block/keyslot-manager.c include/linux/keyslot-manager.h
+grep -h "void ksm_flock" block/keyslot-manager.c include/linux/keyslot-manager.h
+
 echo "===== 4. mm/slub.c 补 setup_page_debug 桩（关掉 MEMLEAK 宏后该桩消失）====="
 python3 - <<'PY'
 p = 'mm/slub.c'
