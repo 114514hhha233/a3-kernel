@@ -1,39 +1,67 @@
 #!/usr/bin/env python3
-"""编译失败后自愈：把链接期缺失的 vendor 符号补成弱定义，下一轮 relink 即可。
+"""编译失败后自愈，两种修复，返回 0 表示有改动（应再编一轮），1 表示没得修。
+
 用法: python3 autofix.py <build.log> <内核目录>
-返回码 0 = 有新增修复（应再编一轮），1 = 没东西可修
+
+修 1：链接期缺失的 vendor 符号 -> 在 drivers/misc/auto_stub/stub_syms.c 里补弱定义
+修 2：fatal error: ../../../oplus/xxx.h 之类找不到的 vendor 头 -> 按 include 语句的相对路径补空占位头
 """
 import os
 import re
 import sys
 
 log_path, kdir = sys.argv[1], sys.argv[2]
+kdir = os.path.abspath(kdir)
 stub = os.path.join(kdir, 'drivers/misc/auto_stub/stub_syms.c')
 
 text = open(log_path, encoding='utf8', errors='ignore').read()
+changed = False
 
-# 链接期未定义符号
+# ---------- 修 2：缺失的 vendor 头 ----------
+# drivers/xxx/yyy.c:97:10: fatal error: ../../../oplus/charger_ic/oplus_da9313.h: No such file or directory
+miss = re.findall(
+    r'^([^\s:]+\.(?:c|h|S)):(\d+):\d*:?\s*fatal error: (.+?): No such file or directory',
+    text, re.M)
+made = []
+for src, _ln, inc in miss:
+    inc = inc.strip()
+    if not (inc.startswith('../') or '/oplus/' in inc or 'oplus' in inc.lower()
+            or 'oppo' in inc.lower() or 'sensor_devinfo' in inc):
+        continue
+    base = os.path.dirname(os.path.join(kdir, src))
+    dst = os.path.normpath(os.path.join(base, inc))
+    if not dst.startswith(kdir) or os.path.exists(dst):
+        continue
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    guard = '__A3_AUTO_' + re.sub(r'\W', '_', os.path.relpath(dst, kdir)).upper() + '__'
+    with open(dst, 'w', encoding='utf8') as f:
+        f.write('#ifndef %s\n#define %s\n/* vendor 未公开，自动占位 */\n#endif\n' % (guard, guard))
+    made.append(os.path.relpath(dst, kdir))
+if made:
+    changed = True
+    print('autofix: 补 %d 个缺失头 -> %s' % (len(made), ', '.join(made[:8])))
+
+# ---------- 修 1：链接期未定义符号 ----------
 und = set(re.findall(r"undefined reference to [`'\"]([A-Za-z_][A-Za-z0-9_]*)", text))
-# 汇编期/编译器报的未声明全局变量（数据符号）
 und |= set(re.findall(r"error: '([A-Za-z_][A-Za-z0-9_]*)' undeclared", text))
 
+# 只兜底明显属于 vendor/外设厂的名字，避免误伤内核自身符号
 PREFIX = ('oplus', 'oppo', 'OPLUS', 'OPPO', 'sensor_devinfo', 'tpd_',
-          'aw_', 'nvt_', 'synaptics_', 'goodix_')
+          'aw_', 'nvt_', 'synaptics_', 'goodix_', 'da9313', 'bq27',
+          'fan53870', 'ln8000', 'sc85', 'hl7', 'rt9')
 
 cand = sorted(s for s in und if s.startswith(PREFIX))
-if not cand:
-    print('autofix: 没有可兜底的 vendor 符号')
-    sys.exit(1)
+if cand:
+    old = open(stub, encoding='utf8').read() if os.path.exists(stub) else ''
+    new = [s for s in cand if (' %s(void)' % s) not in old]
+    if new:
+        os.makedirs(os.path.dirname(stub), exist_ok=True)
+        with open(stub, 'a', encoding='utf8') as f:
+            for s in new:
+                f.write('__attribute__((weak)) long %s(void) { return 0; }\n' % s)
+        changed = True
+        print('autofix: 补 %d 个弱定义 -> %s' % (len(new), ', '.join(new[:10])))
 
-old = open(stub, encoding='utf8').read() if os.path.exists(stub) else ''
-have = set(re.findall(r'^\S*\s*([A-Za-z_][A-Za-z0-9_]*)\(void\)', old, re.M))
-new = [s for s in cand if s not in have and (' %s(void)' % s) not in old]
-if not new:
-    print('autofix: 符号已全部兜底，无新增')
-    sys.exit(1)
-
-with open(stub, 'a', encoding='utf8') as f:
-    for s in new:
-        f.write('__attribute__((weak)) long %s(void) { return 0; }\n' % s)
-print('autofix: 追加 %d 个弱定义 -> %s' % (len(new), ', '.join(new[:12])))
-sys.exit(0)
+if not changed:
+    print('autofix: 本轮无可修项')
+sys.exit(0 if changed else 1)
