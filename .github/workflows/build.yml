@@ -32,11 +32,25 @@ jobs:
       - name: 编译
         run: |
           cd k
+          # 这棵树大量用 <xxx.h> 引同目录头，但对应 Makefile 没加 -I，这里补上
+          INC=""
+          for d in drivers/devfreq drivers/extcon/mediatek drivers/gpio \
+                   drivers/misc/mediatek/base/power/spm_v4 \
+                   drivers/misc/mediatek/debug_latch/plat_dbg_info \
+                   drivers/misc/mediatek/emi/mt6771 drivers/misc/mediatek/leds \
+                   drivers/misc/mediatek/smi drivers/misc/mediatek/tee_sanity \
+                   drivers/misc/mediatek/timer/timesync \
+                   drivers/mmc/host/mediatek/ComboA drivers/phy/mediatek \
+                   drivers/power/supply/mediatek/battery drivers/scsi/ufs \
+                   drivers/soc/oppo/oppo_criticallog \
+                   drivers/watchdog/mediatek/wdt/common/wdt_v2 include/soc/oppo; do
+            INC="$INC -I$PWD/$d"
+          done
           echo "=== defconfig ===" > ../build.log
           make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- oppo6771_defconfig >> ../build.log 2>&1
           echo "=== 开始编译 $(date) ===" >> ../build.log
           make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -k -j$(nproc) \
-               KCFLAGS="-Wno-error" Image.gz-dtb >> ../build.log 2>&1
+               KCFLAGS="-Wno-error $INC" Image.gz-dtb >> ../build.log 2>&1
           echo "=== make 退出码 $? $(date) ===" >> ../build.log
           if [ -f arch/arm64/boot/Image.gz-dtb ]; then
             echo "OK: Image.gz-dtb 生成"
