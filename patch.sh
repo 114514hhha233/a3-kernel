@@ -479,3 +479,29 @@ if 'auto_stub' not in mk_s:
     open(mk, 'w').write(mk_s + '\nobj-y += auto_stub/\n')
 print('  auto_stub 就绪')
 PYEOF
+
+echo "===== 14. 充电目录：局部摘掉 VENDOR_EDIT，退回 MTK 原厂充电逻辑 ====="
+python3 - <<'PYEOF'
+# mtk_charger.c 在「没有 CONFIG_OPLUS_CHARGER_MTK6771」时才会被编（Makefile 的 else 分支），
+# 但它内部仍散落大量 #ifdef VENDOR_EDIT 的 OPPO 代码，引用 vendor 的 struct oplus_chg_chip。
+# 整个 charger 目录局部 -UVENDOR_EDIT，把这些 OPPO 加料摘掉，回到 MTK 原厂充电实现。
+for mk in ('drivers/power/supply/mediatek/charger/Makefile',
+           'drivers/power/supply/mediatek/battery/Makefile'):
+    try:
+        s = open(mk).read()
+    except IOError:
+        continue
+    if '-UVENDOR_EDIT' in s:
+        print('  %s 已处理' % mk)
+        continue
+    lines = s.split('\n')
+    out = []
+    for l in lines:
+        out.append(l)
+        if l.strip().startswith('subdir-ccflags-y') and '-Wno-error' in l:
+            out.append('subdir-ccflags-y += -UVENDOR_EDIT -UCOLOROS_EDIT')
+    if 'subdir-ccflags-y += -UVENDOR_EDIT' not in '\n'.join(out):
+        out.append('subdir-ccflags-y += -UVENDOR_EDIT -UCOLOROS_EDIT')
+    open(mk, 'w').write('\n'.join(out))
+    print('  %s 已加 -UVENDOR_EDIT' % mk)
+PYEOF
