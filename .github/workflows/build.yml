@@ -8,7 +8,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-22.04
-    timeout-minutes: 240
+    timeout-minutes: 350
 
     steps:
       - name: 取出本仓库
@@ -28,23 +28,24 @@ jobs:
       - name: 打补丁（补桩 + 关私有特性 + 加 A3 屏驱动）
         run: bash patch.sh k
 
+      # -k：出错也继续编，一次跑出全部错误，避免一轮只暴露一个
       - name: 编译
         run: |
           cd k
-          set -o pipefail
-          echo "=== defconfig ==="
-          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- oppo6771_defconfig 2>&1 | tail -5
-          echo "=== 开始编译 ==="
-          date
-          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -j$(nproc) \
-               KCFLAGS="-Wno-error" Image.gz-dtb > ../build.log 2>&1 || {
-            echo "!!! 编译失败，最后 120 行 !!!"
-            tail -120 ../build.log
+          echo "=== defconfig ===" > ../build.log
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- oppo6771_defconfig >> ../build.log 2>&1
+          echo "=== 开始编译 $(date) ===" >> ../build.log
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -k -j$(nproc) \
+               KCFLAGS="-Wno-error" Image.gz-dtb >> ../build.log 2>&1
+          echo "=== make 退出码 $? $(date) ===" >> ../build.log
+          if [ -f arch/arm64/boot/Image.gz-dtb ]; then
+            echo "OK: Image.gz-dtb 生成"
+            ls -la arch/arm64/boot/Image.gz-dtb
+          else
+            echo "!! 没有 Image.gz-dtb"
+            grep -E "error:|Error [0-9]" ../build.log | head -40
             exit 1
-          }
-          date
-          echo "=== 编译成功 ==="
-          ls -la arch/arm64/boot/Image.gz-dtb
+          fi
 
       - name: 上传内核
         if: success()
@@ -58,8 +59,8 @@ jobs:
             k/arch/arm64/boot/dts/mediatek/*.dtb
           if-no-files-found: error
 
-      - name: 失败时上传日志
-        if: failure()
+      - name: 上传编译日志
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: build-log
