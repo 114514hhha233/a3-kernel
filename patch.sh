@@ -58,9 +58,56 @@ grep -rl -- '-Werror' --include=Makefile --include='*.mk' . 2>/dev/null | while 
 done
 echo "  剩余硬 -Werror: $(grep -rn -- '-Werror[^a-z-]' --include=Makefile . 2>/dev/null | wc -l)"
 
-echo "===== 3b. 去掉 ksm_flock 的裸 inline（GCC 不为它生成外部定义）====="
+echo "===== 3b. 去掉 ksm_flock / blk_crypto_flock 的裸 inline（GCC 不为它生成外部定义）====="
 sed -i 's/^inline void ksm_flock/void ksm_flock/' block/keyslot-manager.c include/linux/keyslot-manager.h
-grep -h "void ksm_flock" block/keyslot-manager.c include/linux/keyslot-manager.h
+sed -i 's/^inline void blk_crypto_flock/void blk_crypto_flock/' block/blk-crypto.c include/linux/blk-crypto.h
+grep -h "void ksm_flock\|void blk_crypto_flock" block/keyslot-manager.c include/linux/keyslot-manager.h include/linux/blk-crypto.h | head -4
+
+echo "===== 3c. 裸 #if OPLUS_FEATURE_X 改成 #if defined(...) ====="
+python3 - <<'PY'
+import os, re
+pat = re.compile(r'^#if([ \t]+)((?:OPLUS|OPPO)_FEATURE_[A-Za-z0-9_]+)\s*$', re.M)
+n = 0
+for dp, dn, fn in os.walk('.'):
+    dn[:] = [d for d in dn if d != '.git']
+    for f in fn:
+        if not f.endswith(('.c', '.h')):
+            continue
+        p = os.path.join(dp, f)
+        try:
+            s = open(p, encoding='utf8', errors='ignore').read()
+        except Exception:
+            continue
+        if '#if' not in s or '_FEATURE_' not in s:
+            continue
+        s2 = pat.sub(lambda m: '#if% sdefined(%s)' % (m.group(1), m.group(2)), s)
+        if s2 != s:
+            open(p, 'w', encoding='utf8').write(s2)
+            n += 1
+print('  改了 %d 个文件' % n)
+PY
+
+echo "===== 3d. cam_cal.h 自带上结构体定义 ====="
+python3 - <<'PY'
+p = 'drivers/misc/mediatek/cam_cal/inc/cam_cal.h'
+s = open(p).read()
+if 'cam_cal_define.h' not in s:
+    s = s.replace('#include <linux/ioctl.h>', '#include <linux/ioctl.h>\n#include "cam_cal_define.h"', 1)
+    open(p, 'w').write(s)
+    print('  已加 include')
+else:
+    print('  已有，跳过')
+PY
+
+echo "===== 3e. soc/oplus/system/oppo_project.h 转发 ====="
+mkdir -p include/soc/oplus/system
+if [ ! -f include/soc/oplus/system/oppo_project.h ]; then
+cat > include/soc/oplus/system/oppo_project.h <<'EOF'
+/* 原路径缺失，转发到树内已有定义 */
+#include <soc/oppo/oppo_project.h>
+EOF
+echo "  已建转发头"
+fi
 
 echo "===== 4. mm/slub.c 补 setup_page_debug 桩（关掉 MEMLEAK 宏后该桩消失）====="
 python3 - <<'PY'
@@ -142,6 +189,9 @@ import re
 p = 'arch/arm64/configs/oppo6771_defconfig'
 s = open(p).read()
 s = re.sub(r'^(CONFIG_(?:OPPO|OPLUS)[A-Z0-9_]*)="?[^"\n]*"?$', r'# \1 is not set', s, flags=re.M)
+# 实现在 vendor 侧、用到了未定义全局变量的功能，必须关
+for c in ('CONFIG_HSKEY_BLOCK',):
+    s = re.sub(r'^%s=.*$' % c, '# %s is not set' % c, s, flags=re.M)
 m = re.search(r'CONFIG_CUSTOM_KERNEL_LCM="([^"]*)"', s)
 vals = m.group(1).split()
 if 'oppo17331_tianma_nt36672_1080p_dsi_vdo' not in vals:
