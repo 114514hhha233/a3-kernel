@@ -164,8 +164,8 @@ BLACK = {
     'OPLUS_FEATURE_IOMONITOR',
     'OPLUS_FEATURE_FG_IO_OPT',
     'OPLUS_FEATURE_MM_FEEDBACK',
-    # ---- 第 8 轮新增：实现体在 vendor/oplus，公开树只有调用点 ----
-    'OPLUS_FEATURE_PHOENIX',              # 缺 drivers/soc/oplus/system/oppo_phoenix/oppo_phoenix.h
+    # ---- 实现体在 vendor/oplus，公开树里只有调用点 ----
+    'OPLUS_FEATURE_PHOENIX',              # 缺 oppo_phoenix/oppo_phoenix.h
     'OPLUS_FEATURE_CHG_BASIC',            # 缺 oplus_gauge/oplus_charger/oplus_vooc 全套
     'OPLUS_FEATURE_SENSOR',               # 缺 oppo_sensor_devinfo/sensor_devinfo.h
     'OPLUS_FEATURE_POWERINFO_STANDBY',    # 用 WS_CNT_OTHER，spm 里没定义
@@ -375,22 +375,97 @@ PY
 
 echo "===== 完成 ====="
 
-echo "===== 11. 电源子系统：vendor 头占位 + 自动桩目录 ====="
+echo "===== 11. 电源子系统：drivers/power/oplus 头文件补齐 ====="
 python3 - "$K" <<'PYEOF'
 import os, sys
 os.chdir(sys.argv[1])
-base = 'drivers/power/supply/oplus'
-hdrs = ['oplus_charger.h', 'oplus_gauge.h', 'oplus_vooc.h',
-        'oplus_adapter.h', 'oplus_short.h', 'oplus_voocphy.h',
-        'charger_ic/op_charge.h', 'gauge_ic/oplus_bq27541.h']
-for h in hdrs:
-    p = os.path.join(base, h)
-    os.makedirs(os.path.dirname(p), exist_ok=True)
-    if not os.path.exists(p):
-        guard = '__A3_STUB_' + h.replace('/', '_').replace('.', '_').upper() + '__'
-        open(p, 'w').write('#ifndef %s\n#define %s\n/* vendor/oplus 未公开，占位；符号由 auto_stub 兜底 */\n#endif\n' % (guard, guard))
-print('  vendor 电源头 %d 个' % len(hdrs))
+d = 'drivers/power/oplus'
+os.makedirs(os.path.join(d, 'charger_ic'), exist_ok=True)
+os.makedirs(os.path.join(d, 'gauge_ic'), exist_ok=True)
 
+gauge = '''#ifndef __A3_STUB_OPLUS_GAUGE_H__
+#define __A3_STUB_OPLUS_GAUGE_H__
+/* vendor/oplus 未公开；按 mtk_battery.c 实际引用补出结构体骨架 */
+struct oplus_gauge_operations {
+\tint (*get_battery_mvolts)(void);
+\tint (*get_battery_temperature)(void);
+\tint (*get_batt_remaining_capacity)(void);
+\tint (*get_battery_soc)(void);
+\tint (*get_average_current)(void);
+\tint (*get_prev_batt_fcc)(void);
+\tint (*get_battery_fcc)(void);
+\tint (*get_battery_cc)(void);
+\tint (*get_battery_soh)(void);
+\tint (*get_battery_authenticate)(void);
+\tint (*set_battery_full)(void);
+\tint (*get_prev_battery_mvolts)(void);
+\tint (*get_prev_battery_temperature)(void);
+\tint (*get_prev_battery_soc)(void);
+\tint (*get_prev_average_current)(void);
+\tint (*get_prev_batt_remaining_capacity)(void);
+\tint (*get_battery_mvolts_2cell_max)(void);
+\tint (*get_battery_mvolts_2cell_min)(void);
+\tint (*get_prev_battery_mvolts_2cell_max)(void);
+\tint (*get_prev_battery_mvolts_2cell_min)(void);
+\tint (*update_battery_dod0)(void);
+\tint (*update_soc_smooth_parameter)(void);
+};
+
+struct oplus_gauge_chip {
+\tstruct oplus_gauge_operations *gauge_ops;
+\tvoid *client;
+\tvoid *dev;
+};
+
+int oplus_gauge_init(struct oplus_gauge_chip *chip);
+#endif
+'''
+open(os.path.join(d, 'oplus_gauge.h'), 'w').write(gauge)
+
+others = ['oplus_charger.h', 'oplus_vooc.h', 'oplus_adapter.h',
+          'oplus_short.h', 'charger_ic/op_charge.h', 'gauge_ic/oplus_bq27541.h']
+for h in others:
+    p = os.path.join(d, h)
+    guard = '__A3_STUB_' + h.replace('/', '_').replace('.', '_').upper() + '__'
+    open(p, 'w').write('#ifndef %s\n#define %s\n/* vendor/oplus 未公开；引用符号由 auto_stub 兜底 */\n#endif\n' % (guard, guard))
+print('  drivers/power/oplus 头文件 %d 个' % (len(others) + 1))
+PYEOF
+
+echo "===== 12. f_accessory.c：VENDOR_EDIT 分支用了未声明的 flags ====="
+python3 - <<'PYEOF'
+p = 'drivers/usb/gadget/function/f_accessory.c'
+s = open(p).read()
+anchor = '''\tif (length >= ACC_STRING_SIZE)
+\t\tlength = ACC_STRING_SIZE - 1;
+
+\tspin_lock_irqsave(&dev->lock, flags);'''
+if 'unsigned long flags;\n\tspin_lock_irqsave(&dev->lock, flags);' in s:
+    print('  已修，跳过')
+elif anchor in s:
+    s = s.replace(anchor, '''\tif (length >= ACC_STRING_SIZE)
+\t\tlength = ACC_STRING_SIZE - 1;
+
+\t{
+\tunsigned long flags;
+\tspin_lock_irqsave(&dev->lock, flags);''', 1)
+    s = s.replace('''\tspin_unlock_irqrestore(&dev->lock, flags);
+
+#else
+\tif (string_dest) {''', '''\tspin_unlock_irqrestore(&dev->lock, flags);
+\t}
+
+#else
+\tif (string_dest) {''', 1)
+    open(p, 'w').write(s)
+    print('  已加 flags 声明')
+else:
+    print('  !! 锚点未命中，跳过')
+PYEOF
+
+echo "===== 13. auto_stub：缺失符号弱定义目录 ====="
+python3 - "$K" <<'PYEOF'
+import os, sys
+os.chdir(sys.argv[1])
 d = 'drivers/misc/auto_stub'
 os.makedirs(d, exist_ok=True)
 open(os.path.join(d, 'Makefile'), 'w').write('obj-y += stub_syms.o\n')
@@ -399,8 +474,8 @@ if not os.path.exists(os.path.join(d, 'stub_syms.c')):
 if not os.path.exists(os.path.join(d, 'Kconfig')):
     open(os.path.join(d, 'Kconfig'), 'w').write('# placeholder\n')
 mk = 'drivers/misc/Makefile'
-s = open(mk).read()
-if 'auto_stub' not in s:
-    open(mk, 'w').write(s + '\nobj-y += auto_stub/\n')
+mk_s = open(mk).read()
+if 'auto_stub' not in mk_s:
+    open(mk, 'w').write(mk_s + '\nobj-y += auto_stub/\n')
 print('  auto_stub 就绪')
 PYEOF
