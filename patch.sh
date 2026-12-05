@@ -3,46 +3,107 @@
 # 用法: bash patch.sh <内核源码目录>
 set -e
 K="${1:?用法: bash patch.sh <内核目录>}"
+K="$(cd "$K" && pwd)"
 cd "$K"
+echo "内核树: $K"
 
-echo "===== 1. 补齐悬空软链（指向 vendor/oplus 私有代码的 48 个目录）====="
-python3 - <<'PY'
-import os
-missing = set()
-for root, dirs, files in os.walk('.'):
-    if '/.git' in root:
-        continue
-    for n in dirs + files:
-        p = os.path.join(root, n)
-        if os.path.islink(p) and not os.path.exists(p):
-            missing.add(os.path.normpath(os.path.join(root, os.readlink(p))))
-for t in sorted(missing):
-    os.makedirs(t, exist_ok=True)
-    for f in ('Kconfig', 'Makefile'):
-        fp = os.path.join(t, f)
-        if not os.path.exists(fp):
-            open(fp, 'w').close()
-print('  补了 %d 个目录' % len(missing))
+echo "===== 1. 悬空软链 -> 仓库内真实桩（目录给 built-in.o，源文件给空文件）====="
+python3 - "$K" <<'PY'
+import os, sys
+root = os.path.realpath(sys.argv[1])
+os.chdir(root)
+SRCEXT = ('.c', '.h', '.S', '.s', '.dts', '.dtsi', '.java', '.mk', '.lds')
+dirs, files = [], []
+for dp, dn, fn in os.walk('.'):
+    dn[:] = [d for d in dn if d != '.git']
+    for name in list(dn) + fn:
+        p = os.path.join(dp, name)
+        if not os.path.islink(p):
+            continue
+        tgt = os.path.realpath(p)
+        if tgt.startswith(root + os.sep) and os.path.exists(tgt):
+            continue                      # 仓库内有效软链，保留
+        os.unlink(p)
+        if name.endswith(SRCEXT) or ('.' in name and not name.startswith('.')):
+            open(p, 'w').write('/* vendor/oplus 未公开源码，占位 */\n')
+            files.append(p)
+        else:
+            os.makedirs(p, exist_ok=True)
+            mk = os.path.join(p, 'Makefile')
+            if not os.path.exists(mk) or os.path.getsize(mk) == 0:
+                open(mk, 'w').write('obj-y += stub.o\n')
+            if not os.path.exists(os.path.join(p, 'stub.c')):
+                open(os.path.join(p, 'stub.c'), 'w').write(
+                    '/* vendor/oplus 未公开源码，占位以产出 built-in.o */\n'
+                    'int oplus_stub_placeholder;\n')
+            if not os.path.exists(os.path.join(p, 'Kconfig')):
+                open(os.path.join(p, 'Kconfig'), 'w').write('# placeholder\n')
+            dirs.append(p)
+print('  目录桩 %d 个, 文件桩 %d 个' % (len(dirs), len(files)))
 PY
 
-echo "===== 2. 补齐缺失的 Kconfig ====="
-for f in \
-  "mm/malloc_track/Kconfig.compat" \
-  "drivers/misc/mediatek/sensor/2.0/oppo_virtual_sensor/elevator_detecthub/Kconfig" \
-  "drivers/misc/mediatek/sensors-1.0/oppo_virtual_sensor/camera_protecthub/Kconfig" \
-  "drivers/misc/mediatek/sensors-1.0/oppo_virtual_sensor/free_fallhub/Kconfig" \
-  "drivers/misc/mediatek/sensors-1.0/oppo_virtual_sensor/pickup_detecthub/Kconfig" \
-  "drivers/misc/mediatek/sensors-1.0/oppo_virtual_sensor/fp_displayhub/Kconfig" \
-  "drivers/misc/mediatek/sensors-1.0/oppo_virtual_sensor/lux_aodhub/Kconfig" \
-  "drivers/misc/mediatek/sensors-1.0/oppo_virtual_sensor/pedo_minutehub/Kconfig" \
-  "drivers/misc/mediatek/sensors-1.0/oppo_virtual_sensor/oppo_activity_recognitionhub/Kconfig" \
-  "drivers/misc/mediatek/sensors-1.0/oppo_virtual_sensor/tp_gesturehub/Kconfig"
-do
-  mkdir -p "$(dirname "$f")"; touch "$f"
+echo "===== 2. 迭代补齐 Kconfig 引用（Kconfig 把 #ifdef 当注释，source 恒定生效）====="
+for i in $(seq 1 60); do
+  out=$(make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig 2>&1) && { echo "  olddefconfig 通过（第 $i 轮）"; break; }
+  miss=$(echo "$out" | grep -o 'can.t open file "[^"]*"' | head -1 | sed 's/.*"\(.*\)"/\1/')
+  if [ -z "$miss" ]; then
+    echo "  无法识别的配置错误:"; echo "$out" | tail -15; exit 1
+  fi
+  mkdir -p "$(dirname "$miss")"; printf '# placeholder\n' > "$miss"
 done
-echo "  ok"
 
-echo "===== 3. 清空 OPPO 宏总开关 ====="
+echo "===== 3. 全局把 -Werror 降级（MTK 老树 + 新 GCC 警告太多）====="
+grep -rl -- '-Werror' --include=Makefile --include='*.mk' . 2>/dev/null | while read -r f; do
+  sed -i 's/-Werror\([^a-z-]\)/-Wno-error\1/g; s/-Werror$/-Wno-error/' "$f"
+done
+echo "  剩余硬 -Werror: $(grep -rn -- '-Werror[^a-z-]' --include=Makefile . 2>/dev/null | wc -l)"
+
+echo "===== 4. mm/slub.c 补 setup_page_debug 桩（关掉 MEMLEAK 宏后该桩消失）====="
+python3 - <<'PY'
+p = 'mm/slub.c'
+s = open(p).read()
+if s.count('setup_page_debug') >= 4:
+    print('  已存在，跳过')
+else:
+    old = """#else
+static inline void setup_object_debug(struct kmem_cache *s,
+\t\t\tstruct page *page, void *object) {}
+
+static inline int alloc_debug_processing"""
+    new = """#else
+static inline void setup_object_debug(struct kmem_cache *s,
+\t\t\tstruct page *page, void *object) {}
+
+static inline void setup_page_debug(struct kmem_cache *s,
+\t\t\tvoid *addr, int order) {}
+
+static inline int alloc_debug_processing"""
+    if old not in s:
+        raise SystemExit('!! slub.c 锚点未命中')
+    open(p, 'w').write(s.replace(old, new, 1))
+    print('  已插入')
+PY
+
+echo "===== 5. 唤醒统计头文件转发（原实现在 vendor/oplus）====="
+python3 - <<'PY'
+import os
+d = 'drivers/soc/oppo/oppo_wakelock_profiler'
+os.makedirs(d, exist_ok=True)
+if not os.path.exists(os.path.join(d, 'Makefile')) or os.path.getsize(os.path.join(d, 'Makefile')) == 0:
+    open(os.path.join(d, 'Makefile'), 'w').write('obj-y += stub.o\n')
+if not os.path.exists(os.path.join(d, 'stub.c')):
+    open(os.path.join(d, 'stub.c'), 'w').write('int oplus_stub_placeholder;\n')
+open(os.path.join(d, 'oppo_wakelock_profiler_mtk.h'), 'w').write(
+"""#ifndef __OPPO_WAKELOCK_PROFILER_MTK_H__
+#define __OPPO_WAKELOCK_PROFILER_MTK_H__
+/* 原实现在 vendor/oplus（不在本仓库），转发到树内已有声明头 */
+#include <soc/oppo/oppo_wakelock_profiler.h>
+#endif
+""")
+print('  ok')
+PY
+
+echo "===== 6. 清空 OPPO 宏总开关 ====="
 python3 - <<'PY'
 p = 'OplusKernelEnvConfig.mk'
 lines = open(p).read().split('\n')
@@ -63,23 +124,20 @@ open(p, 'w').write('\n'.join(out))
 print('  ALLOWED_MCROS 已清空')
 PY
 
-echo "===== 4. 摘掉 SECURE_GUARD（它引用了不存在的 rootguard 头文件）====="
+echo "===== 7. 摘掉 SECURE_GUARD（它引用了不存在的 rootguard 头文件）====="
 sed -i '/^OPLUS_FEATURE_SECURE_GUARD=yes$/d' oplus_native_features.mk
 echo "  剩余 $(grep -c 'OPLUS_FEATURE_SECURE_GUARD=yes' oplus_native_features.mk) 行"
 
-echo "===== 5. 修 mm/vmscan.c 未使用变量 ====="
+echo "===== 8. 修 mm/vmscan.c 未使用变量 ====="
 sed -i 's/^\tunsigned long totalswap = total_swap_pages;/\tunsigned long totalswap __maybe_unused = total_swap_pages;/' mm/vmscan.c
 grep -q 'totalswap __maybe_unused' mm/vmscan.c && echo "  ok"
 
-echo "===== 6. 改 defconfig：关私有特性 + 加入 A3 屏 ====="
+echo "===== 9. 改 defconfig：关私有特性 + 加入 A3 屏 ====="
 python3 - <<'PY'
 import re
 p = 'arch/arm64/configs/oppo6771_defconfig'
 s = open(p).read()
-# 关掉所有 OPPO/OPLUS 私有配置（它们的实现在未公开的 vendor/oplus 里）
 s = re.sub(r'^(CONFIG_(?:OPPO|OPLUS)[A-Z0-9_]*)="?[^"\n]*"?$', r'# \1 is not set', s, flags=re.M)
-s = re.sub(r'^CONFIG_(?:OPPO|OPLUS)[A-Z0-9_]*=y$', lambda m: '# %s is not set' % m.group(0).split('=')[0], s, flags=re.M)
-# 屏列表加入 A3
 m = re.search(r'CONFIG_CUSTOM_KERNEL_LCM="([^"]*)"', s)
 vals = m.group(1).split()
 if 'oppo17331_tianma_nt36672_1080p_dsi_vdo' not in vals:
@@ -89,7 +147,7 @@ open(p, 'w').write(s)
 print('  屏列表共 %d 个' % len(vals))
 PY
 
-echo "===== 7. 生成 A3 屏驱动 ====="
+echo "===== 10. 生成 A3 屏驱动 ====="
 python3 - <<'PY'
 import re, os
 src_dir = 'drivers/misc/mediatek/lcm/nt36672_fhdp_dsi_vdo_auo_laneswap'
@@ -99,13 +157,10 @@ dst = os.path.join(dst_dir, 'oppo17331_tianma_nt36672_1080p_dsi_vdo.c')
 os.makedirs(dst_dir, exist_ok=True)
 s = open(src).read()
 
-# 分辨率 1080x2280（模板是 2160）
 s = s.replace('#define FRAME_HEIGHT\t\t(2160)', '#define FRAME_HEIGHT\t\t(2280)')
 s = s.replace('#define LCM_PHYSICAL_HEIGHT\t(136080)', '#define LCM_PHYSICAL_HEIGHT\t(143640)')
-# 时序按 A3 规格
 s = s.replace('params->dsi.vertical_frontporch = 20;', 'params->dsi.vertical_frontporch = 25;')
 s = s.replace('params->dsi.horizontal_backporch = 20;', 'params->dsi.horizontal_backporch = 30;')
-# 不需要 lane swap
 s = s.replace('params->dsi.lane_swap_en = 1;', 'params->dsi.lane_swap_en = 0;')
 
 tbl = """static struct LCM_setting_table init_setting_vdo[] = {
@@ -169,27 +224,23 @@ open(os.path.join(dst_dir, 'Makefile'), 'w').write(mk)
 print('  已生成', dst)
 PY
 
-echo "===== 8. 把驱动注册进 lcm 列表 ====="
+echo "===== 11. 把驱动注册进 lcm 列表 ====="
 python3 - <<'PY'
 drv = 'oppo17331_tianma_nt36672_1080p_dsi_vdo'
 
-# 8.1 头文件加 extern
 p = 'drivers/misc/mediatek/lcm/mt65xx_lcm_list.h'
 s = open(p).read()
 if drv not in s:
     s = s.replace('#include <lcm_drv.h>',
                   '#include <lcm_drv.h>\nextern struct LCM_DRIVER %s_lcm_drv;' % drv, 1)
     open(p, 'w').write(s)
-    print('  header ok')
 
-# 8.2 驱动指针数组末尾加一项
 p = 'drivers/misc/mediatek/lcm/mt65xx_lcm_list.c'
 s = open(p).read()
 if '%s_lcm_drv,' % drv not in s:
     i = s.index('struct LCM_DRIVER *lcm_driver_list[] = {')
     j = s.index('\n};', i)
     s = s[:j] + '\n\t&%s_lcm_drv,' % drv + s[j:]
-    # 8.3 名字数组同步加一项（保持两个数组下标一致）
     k = s.index('unsigned char lcm_name_list[][128] = {')
     m = s.index('\n};', k)
     s = s[:m] + '\n\t"%s",' % drv + s[m:]
