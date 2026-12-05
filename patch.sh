@@ -263,7 +263,7 @@ for c in ('CONFIG_HSKEY_BLOCK',
           'CONFIG_PROCESS_RECLAIM_ENHANCE',
           'CONFIG_LVTS_DYNAMIC_ENABLE_REBOOT'):
     s = re.sub(r'^%s=.*$' % c, '# %s is not set' % c, s, flags=re.M)
-m = re.search(r'CONFIG_CUSTOM_KERNEL_LCM="([^"]*)"', s)
+m = re.search(r'(?m)^CONFIG_CUSTOM_KERNEL_LCM="([^"]*)"', s)   # 必须锚行首，否则会命中被注释的旧行
 vals = m.group(1).split()
 if 'oppo17331_tianma_nt36672_1080p_dsi_vdo' not in vals:
     vals.append('oppo17331_tianma_nt36672_1080p_dsi_vdo')
@@ -533,4 +533,21 @@ for dp, dn, fn in os.walk('.'):
     open(p, 'w').write(s)
     n += 1
 print('  改写 %d 个 stub.c' % n)
+PYEOF
+
+echo "===== 16. entry.S：去掉 adr oplus_root_check（短跳转够不到 .text 里的桩）====="
+python3 - <<'PYEOF'
+# arch/arm64/kernel/entry.S 里 CONFIG_OPLUS_ROOT_CHECK 分支用
+#   adr x16, oplus_root_check        # ±1MB 短跳转
+# 把系统调用入口换成 OPPO 的 root 检查。实现不在公开树，桩放在 .text 里超出范围：
+#   relocation truncated to fit: R_AARCH64_ADR_PREL_LO21 against `oplus_root_check'
+# 直接把它换回正常查系统调用表那一行，root 检查本就是 OPPO 私有功能，不需要。
+p = 'arch/arm64/kernel/entry.S'
+s = open(p).read()
+old = '\tadr x16, oplus_root_check'
+new = '\tldr\tx16, [stbl, xscno, lsl #3]\t// a3: 去掉 oplus_root_check 短跳转'
+n = s.count(old)
+if n:
+    open(p, 'w').write(s.replace(old, new))
+print('  entry.S 替换 %d 处' % n)
 PYEOF
