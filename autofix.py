@@ -12,7 +12,19 @@ import sys
 
 log_path, kdir = sys.argv[1], sys.argv[2]
 kdir = os.path.abspath(kdir)
-stub = os.path.join(kdir, 'drivers/misc/auto_stub/stub_syms.c')
+stub = os.path.join(kdir, 'drivers/misc/a3_stub.c')
+
+
+def ensure_hooked():
+    """确保 drivers/misc/Makefile 里有 obj-y += a3_stub.o（插第 2 行）"""
+    mk = os.path.join(kdir, 'drivers/misc/Makefile')
+    if not os.path.exists(mk):
+        return
+    lines = open(mk, encoding='utf8', errors='ignore').read().split('\n')
+    if any('a3_stub' in l for l in lines):
+        return
+    lines.insert(1, 'obj-y += a3_stub.o')
+    open(mk, 'w').write('\n'.join(lines))
 
 text = open(log_path, encoding='utf8', errors='ignore').read()
 changed = False
@@ -61,6 +73,7 @@ if cand:
         with open(stub, 'a', encoding='utf8') as f:
             for s in new:
                 f.write('__attribute__((weak)) long %s(void) { return 0; }\n' % s)
+        ensure_hooked()
         changed = True
         print('autofix: 补 %d 个弱定义 -> %s' % (len(new), ', '.join(new[:10])))
 
