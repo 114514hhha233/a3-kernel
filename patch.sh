@@ -154,24 +154,83 @@ open(os.path.join(d, 'oppo_wakelock_profiler_mtk.h'), 'w').write(
 print('  ok')
 PY
 
-echo "===== 6. 保留 OPLUS_FEATURE_* 宏（结构体/声明扩展都在这些宏里）====="
-echo "  ALLOWED_MCROS 里 OPLUS_FEATURE 条数: $(grep -c 'OPLUS_FEATURE' OplusKernelEnvConfig.mk)"
+echo "===== 6. 保留 OPLUS_FEATURE_* 宏，剔除引用了缺失 vendor 头的几个 ====="
+python3 - <<'PY'
+import re
+BLACK = {
+    'OPLUS_FEATURE_UIFIRST',      # kernel/sched、mutex.h 里 include <linux/uifirst/...>
+    'OPLUS_FEATURE_SPECIALOPT',   # kernel/sched/fair.c
+    'OPLUS_FEATURE_HEALTHINFO',   # ion/proc 里 include <linux/oppo_healthinfo/...>
+    'OPLUS_FEATURE_IOMONITOR',
+    'OPLUS_FEATURE_FG_IO_OPT',
+    'OPLUS_FEATURE_MM_FEEDBACK',
+}
+p = 'OplusKernelEnvConfig.mk'
+txt = open(p).read().split('\n')
+start = next(i for i, l in enumerate(txt) if l.lstrip().startswith('ALLOWED_MCROS'))
+end = start
+while txt[end].rstrip().endswith('\\'):
+    end += 1
+items = []
+for l in txt[start:end + 1]:
+    for tok in l.replace('ALLOWED_MCROS', ' ').replace(':=', ' ').replace('\\', ' ').split():
+        if re.fullmatch(r'[A-Z0-9_]+', tok):
+            items.append(tok)
+kept = [x for x in items if x not in BLACK]
+removed = [x for x in items if x in BLACK]
+new = ['ALLOWED_MCROS := \\']
+for i, x in enumerate(kept):
+    new.append('\t%s%s' % (x, ' \\' if i < len(kept) - 1 else ''))
+txt[start:end + 1] = new
+open(p, 'w').write('\n'.join(txt))
+print('  宏 %d 条；剔除: %s' % (len(kept), ','.join(removed) or '无'))
+PY
 
-echo "===== 6b. 树里彻底缺的 vendor 头：转发 / 空占位 ====="
-mkdir -p include/soc/oplus/system drivers/power/oplus
-if [ ! -f include/soc/oplus/system/oplus_project.h ]; then
-cat > include/soc/oplus/system/oplus_project.h <<'EOF'
-#ifndef __OPLUS_PROJECT_COMPAT_H__
-#define __OPLUS_PROJECT_COMPAT_H__
-#include <soc/oppo/oppo_project.h>
-#endif
-EOF
-echo "  oplus_project 转发头"
-fi
+echo "===== 6b. 缺失的 soc/oplus/*.h 自动转发到同名文件 ====="
+python3 - <<'PY'
+import os, re
+idx = {}
+for base in ('include', 'drivers'):
+    for dp, dn, fn in os.walk(base):
+        for f in fn:
+            if f.endswith('.h'):
+                idx.setdefault(f, os.path.join(dp, f))
+need = set()
+for dp, dn, fn in os.walk('.'):
+    dn[:] = [d for d in dn if d != '.git']
+    for f in fn:
+        if not f.endswith(('.c', '.h', '.S')):
+            continue
+        try:
+            s = open(os.path.join(dp, f), encoding='utf8', errors='ignore').read()
+        except Exception:
+            continue
+        for m in re.finditer(r'#\s*include\s+[<"](soc/oplus/[^">]+)[">]', s):
+            need.add(m.group(1))
+made = 0
+for h in sorted(need):
+    dst = os.path.join('include', h)
+    if os.path.exists(dst):
+        continue
+    src = idx.get(os.path.basename(h))
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    guard = '__OPLUS_COMPAT_' + re.sub(r'\W', '_', h).upper() + '__'
+    if src:
+        rel = src[len('include/'):] if src.startswith('include' + os.sep) else src
+        open(dst, 'w').write('#ifndef %s\n#define %s\n#include <%s>\n#endif\n'
+                             % (guard, guard, rel.replace(os.sep, '/')))
+    else:
+        open(dst, 'w').write('/* vendor/oplus 未公开，占位 */\n')
+    made += 1
+print('  生成 %d 个转发/占位头' % made)
+PY
+
+echo "===== 6c. drivers/power/oplus 下两个充电头占位 ====="
+mkdir -p drivers/power/oplus
 for h in oplus_charger.h oplus_gauge.h; do
   if [ ! -f "drivers/power/oplus/$h" ]; then
     printf '/* vendor/oplus 未公开，占位 */\n' > "drivers/power/oplus/$h"
-    echo "  占位 drivers/power/oplus/$h"
+    echo "  占位 $h"
   fi
 done
 
