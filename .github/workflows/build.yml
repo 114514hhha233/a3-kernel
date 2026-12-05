@@ -94,6 +94,11 @@ jobs:
             ls -la arch/arm64/boot/Image.gz-dtb
           else
             echo "!! 没有 Image.gz-dtb"
+            echo "=== 诊断：桩是否进链接 ==="
+            head -4 drivers/misc/Makefile
+            ls -l drivers/misc/a3_stub.* 2>&1
+            nm drivers/misc/a3_stub.o 2>&1 | head -5
+            echo "=== 最后一轮错误 ==="
             grep -E "error:|Error [0-9]|undefined reference" ../build.log | tail -40
             exit 1
           fi
