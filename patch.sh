@@ -462,22 +462,41 @@ else:
     print('  !! 锚点未命中，跳过')
 PYEOF
 
-echo "===== 13. auto_stub：缺失符号弱定义目录 ====="
+echo "===== 13. a3_stub：缺失符号弱定义（放进 drivers/misc 本体，保证一定被链）====="
 python3 - "$K" <<'PYEOF'
 import os, sys
 os.chdir(sys.argv[1])
-d = 'drivers/misc/auto_stub'
-os.makedirs(d, exist_ok=True)
-open(os.path.join(d, 'Makefile'), 'w').write('obj-y += stub_syms.o\n')
-if not os.path.exists(os.path.join(d, 'stub_syms.c')):
-    open(os.path.join(d, 'stub_syms.c'), 'w').write('/* 自动生成：缺失符号的弱定义 */\n')
-if not os.path.exists(os.path.join(d, 'Kconfig')):
-    open(os.path.join(d, 'Kconfig'), 'w').write('# placeholder\n')
+
+SYMS = """is_project get_PCB_Version get_project get_Operator_Version get_eng_version
+hans_report mt6360_get_vbus_status get_charger_by_name charger_dev_enable_otg
+charger_dev_set_boost_current_limit charger_dev_kick_wdt charger_dev_notify
+charger_device_register charger_device_unregister oplus_get_prop_status
+oplus_gauge_get_batt_temperature oplus_gauge_get_batt_current oplus_gauge_init
+oplus_is_vooc_project oplus_chg_set_otg_online""".split()
+
+body = ['/* 自动生成：被 defconfig 裁掉的 vendor 符号，弱定义兜底 */']
+for s in SYMS:
+    body.append('__attribute__((weak)) long %s(void) { return 0; }' % s)
+src = 'drivers/misc/a3_stub.c'
+if not os.path.exists(src):
+    open(src, 'w').write('\n'.join(body) + '\n')
+    print('  a3_stub.c 生成，%d 个符号' % len(SYMS))
+
 mk = 'drivers/misc/Makefile'
-mk_s = open(mk).read()
-if 'auto_stub' not in mk_s:
-    open(mk, 'w').write(mk_s + '\nobj-y += auto_stub/\n')
-print('  auto_stub 就绪')
+lines = open(mk).read().split('\n')
+if not any('a3_stub' in l for l in lines):
+    # 插到第一行之后，避免落在行尾续行的 obj 列表里被吞掉
+    lines.insert(1, 'obj-y += a3_stub.o')
+    open(mk, 'w').write('\n'.join(lines))
+    print('  drivers/misc/Makefile 第 2 行插入 obj-y += a3_stub.o')
+else:
+    print('  Makefile 已含 a3_stub')
+
+# 老的 auto_stub 目录保留但不参与编译，避免同名符号重复
+old = 'drivers/misc/auto_stub'
+if os.path.isdir(old):
+    open(os.path.join(old, 'Makefile'), 'w').write('# disabled: 改用 drivers/misc/a3_stub.c\n')
+print('  a3_stub 就绪')
 PYEOF
 
 echo "===== 14. 充电驱动：整目录排除（先点亮，充电后补）====="
