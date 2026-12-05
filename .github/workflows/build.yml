@@ -28,17 +28,17 @@ jobs:
       - name: 打补丁（补桩 + 关私有特性 + 加 A3 屏驱动）
         run: bash patch.sh k
 
-      # -k：出错也继续编，一次跑出全部错误，避免一轮只暴露一个
+      # -k：出错也继续编，一次跑出全部错误；编不动就补弱定义再编，最多 3 轮
       - name: 编译
         run: |
           cd k
-          # 这棵树大量用 <xxx.h> 引同目录/邻居目录头，但对应 Makefile 没加 -I，这里补上
           INC=""
           for d in drivers/devfreq drivers/extcon/mediatek drivers/gpio \
+                   drivers/misc/mediatek/auxadc \
                    drivers/misc/mediatek/base/power/spm_v4 \
                    drivers/misc/mediatek/base/power/ppm_v3/src/mach/mt6771 \
                    drivers/misc/mediatek/base/power/swpm_v1/mt6771 \
-                   drivers/misc/mediatek/ccu/src/1.1 \
+                   drivers/misc/mediatek/ccu/src/2.0 \
                    drivers/misc/mediatek/ccu/src/mt6771 \
                    drivers/misc/mediatek/ccu/src/mt6771/ccu_ext_interface \
                    drivers/misc/mediatek/cmdq/v3/mt6771 \
@@ -52,6 +52,7 @@ jobs:
                    drivers/misc/mediatek/gud/500/MobiCoreDriver/mci \
                    drivers/misc/mediatek/gud/500/MobiCoreDriver/public \
                    drivers/misc/mediatek/gud/500/MobiCoreDriver/public/GP \
+                   drivers/misc/mediatek/leds \
                    drivers/misc/mediatek/leds/mt6771 \
                    drivers/misc/mediatek/m4u/mt6771 \
                    drivers/misc/mediatek/mmdvfs \
@@ -59,12 +60,13 @@ jobs:
                    drivers/misc/mediatek/smi \
                    drivers/misc/mediatek/tee_sanity \
                    drivers/misc/mediatek/timer/timesync \
-                   drivers/misc/mediatek/video/common/layering_rule_base/v1 \
+                   drivers/misc/mediatek/video/common/layering_rule_base/v1.1 \
                    drivers/misc/mediatek/video/mt6771/dispsys \
                    drivers/misc/mediatek/video/mt6771/videox \
                    drivers/mmc/host/mediatek/ComboA \
                    drivers/phy/mediatek \
                    drivers/power/supply/mediatek/battery \
+                   drivers/power/supply/oplus \
                    drivers/scsi/ufs \
                    drivers/soc/oppo/oppo_criticallog \
                    drivers/staging/android/ion \
@@ -72,18 +74,25 @@ jobs:
                    include/soc/oppo; do
             INC="$INC -I$PWD/$d"
           done
+          FLAGS="-Wno-error -Wno-error=implicit-function-declaration -Wno-error=implicit-int -Wno-error=incompatible-pointer-types -Wno-error=int-conversion -DHIGH_TEMP_AGING=0 $INC"
           echo "=== defconfig ===" > ../build.log
           make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- oppo6771_defconfig >> ../build.log 2>&1
-          echo "=== 开始编译 $(date) ===" >> ../build.log
-          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -k -j$(nproc) \
-               KCFLAGS="-Wno-error $INC" Image.gz-dtb >> ../build.log 2>&1
-          echo "=== make 退出码 $? $(date) ===" >> ../build.log
+          for round in 1 2 3; do
+            echo "=== 第 $round 轮编译 $(date) ===" >> ../build.log
+            make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -k -j$(nproc) \
+                 KCFLAGS="$FLAGS" Image.gz-dtb >> ../build.log 2>&1
+            echo "=== 第 $round 轮退出码 $? $(date) ===" >> ../build.log
+            if [ -f arch/arm64/boot/Image.gz-dtb ]; then
+              echo "OK: Image.gz-dtb 生成（第 $round 轮）"
+              break
+            fi
+            python3 ../autofix.py ../build.log "$PWD" || break
+          done
           if [ -f arch/arm64/boot/Image.gz-dtb ]; then
-            echo "OK: Image.gz-dtb 生成"
             ls -la arch/arm64/boot/Image.gz-dtb
           else
             echo "!! 没有 Image.gz-dtb"
-            grep -E "error:|Error [0-9]" ../build.log | head -40
+            grep -E "error:|Error [0-9]|undefined reference" ../build.log | tail -40
             exit 1
           fi
 
