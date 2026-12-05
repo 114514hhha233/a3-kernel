@@ -154,26 +154,26 @@ open(os.path.join(d, 'oppo_wakelock_profiler_mtk.h'), 'w').write(
 print('  ok')
 PY
 
-echo "===== 6. 清空 OPPO 宏总开关 ====="
-python3 - <<'PY'
-p = 'OplusKernelEnvConfig.mk'
-lines = open(p).read().split('\n')
-out, i, done = [], 0, False
-while i < len(lines):
-    L = lines[i]
-    if not done and L.lstrip().startswith('ALLOWED_MCROS'):
-        out.append('ALLOWED_MCROS :=')
-        while L.rstrip().endswith('\\'):
-            i += 1
-            L = lines[i]
-        done = True
-        i += 1
-        continue
-    out.append(L)
-    i += 1
-open(p, 'w').write('\n'.join(out))
-print('  ALLOWED_MCROS 已清空')
-PY
+echo "===== 6. 保留 OPLUS_FEATURE_* 宏（结构体/声明扩展都在这些宏里）====="
+echo "  ALLOWED_MCROS 里 OPLUS_FEATURE 条数: $(grep -c 'OPLUS_FEATURE' OplusKernelEnvConfig.mk)"
+
+echo "===== 6b. 树里彻底缺的 vendor 头：转发 / 空占位 ====="
+mkdir -p include/soc/oplus/system drivers/power/oplus
+if [ ! -f include/soc/oplus/system/oplus_project.h ]; then
+cat > include/soc/oplus/system/oplus_project.h <<'EOF'
+#ifndef __OPLUS_PROJECT_COMPAT_H__
+#define __OPLUS_PROJECT_COMPAT_H__
+#include <soc/oppo/oppo_project.h>
+#endif
+EOF
+echo "  oplus_project 转发头"
+fi
+for h in oplus_charger.h oplus_gauge.h; do
+  if [ ! -f "drivers/power/oplus/$h" ]; then
+    printf '/* vendor/oplus 未公开，占位 */\n' > "drivers/power/oplus/$h"
+    echo "  占位 drivers/power/oplus/$h"
+  fi
+done
 
 echo "===== 7. 摘掉 SECURE_GUARD（它引用了不存在的 rootguard 头文件）====="
 sed -i '/^OPLUS_FEATURE_SECURE_GUARD=yes$/d' oplus_native_features.mk
