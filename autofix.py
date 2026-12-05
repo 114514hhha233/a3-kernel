@@ -45,12 +45,14 @@ if made:
 und = set(re.findall(r"undefined reference to [`'\"]([A-Za-z_][A-Za-z0-9_]*)", text))
 und |= set(re.findall(r"error: '([A-Za-z_][A-Za-z0-9_]*)' undeclared", text))
 
-# 只兜底明显属于 vendor/外设厂的名字，避免误伤内核自身符号
-PREFIX = ('oplus', 'oppo', 'OPLUS', 'OPPO', 'sensor_devinfo', 'tpd_',
-          'aw_', 'nvt_', 'synaptics_', 'goodix_', 'da9313', 'bq27',
-          'fan53870', 'ln8000', 'sc85', 'hl7', 'rt9')
+# 链接期未定义 = 相关实现被 defconfig 关掉了。全部补弱定义（内核自身符号不会
+# 在 vmlinux 链接期缺失，缺的必然是被裁掉的子系统/厂代码）。只跳过编译器内建。
+SKIP = ('__aeabi', '__stack_chk_fail', '__div0', '__udivdi3', '__umoddi3',
+        '__gnu_', '_GLOBAL_OFFSET_TABLE_')
 
-cand = sorted(s for s in und if s.startswith(PREFIX))
+cand = sorted(s for s in und
+              if not s.startswith('__') and not s.startswith(SKIP)
+              and not s.startswith('_'))
 if cand:
     old = open(stub, encoding='utf8').read() if os.path.exists(stub) else ''
     new = [s for s in cand if (' %s(void)' % s) not in old]
