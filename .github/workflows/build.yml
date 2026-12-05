@@ -76,12 +76,14 @@ jobs:
           done
           FLAGS="-Wno-error -Wno-error=implicit-function-declaration -Wno-error=implicit-int -Wno-error=incompatible-pointer-types -Wno-error=int-conversion -DHIGH_TEMP_AGING=0 $INC"
           echo "=== defconfig ===" > ../build.log
+          set +e
           make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- oppo6771_defconfig >> ../build.log 2>&1
           for round in 1 2 3 4 5 6; do
             echo "=== 第 $round 轮编译 $(date) ===" >> ../build.log
             make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -k -j$(nproc) \
                  KCFLAGS="$FLAGS" Image.gz-dtb >> ../build.log 2>&1
-            echo "=== 第 $round 轮退出码 $? $(date) ===" >> ../build.log
+            rc=$?
+            echo "=== 第 $round 轮退出码 $rc $(date) ===" >> ../build.log
             if [ -f arch/arm64/boot/Image.gz-dtb ]; then
               echo "OK: Image.gz-dtb 生成（第 $round 轮）"
               break
