@@ -32,18 +32,44 @@ jobs:
       - name: 编译
         run: |
           cd k
-          # 这棵树大量用 <xxx.h> 引同目录头，但对应 Makefile 没加 -I，这里补上
+          # 这棵树大量用 <xxx.h> 引同目录/邻居目录头，但对应 Makefile 没加 -I，这里补上
           INC=""
           for d in drivers/devfreq drivers/extcon/mediatek drivers/gpio \
                    drivers/misc/mediatek/base/power/spm_v4 \
+                   drivers/misc/mediatek/base/power/ppm_v3/src/mach/mt6771 \
+                   drivers/misc/mediatek/base/power/swpm_v1/mt6771 \
+                   drivers/misc/mediatek/ccu/src/1.1 \
+                   drivers/misc/mediatek/ccu/src/mt6771 \
+                   drivers/misc/mediatek/ccu/src/mt6771/ccu_ext_interface \
+                   drivers/misc/mediatek/cmdq/v3/mt6771 \
                    drivers/misc/mediatek/debug_latch/plat_dbg_info \
-                   drivers/misc/mediatek/emi/mt6771 drivers/misc/mediatek/leds \
-                   drivers/misc/mediatek/smi drivers/misc/mediatek/tee_sanity \
+                   drivers/misc/mediatek/eccci \
+                   drivers/misc/mediatek/eccci/mt6771 \
+                   drivers/misc/mediatek/emi/mt6771 \
+                   drivers/misc/mediatek/ext_disp/mt6771 \
+                   drivers/misc/mediatek/freqhopping/mt6771 \
+                   drivers/misc/mediatek/gud/500/MobiCoreDriver \
+                   drivers/misc/mediatek/gud/500/MobiCoreDriver/mci \
+                   drivers/misc/mediatek/gud/500/MobiCoreDriver/public \
+                   drivers/misc/mediatek/gud/500/MobiCoreDriver/public/GP \
+                   drivers/misc/mediatek/leds/mt6771 \
+                   drivers/misc/mediatek/m4u/mt6771 \
+                   drivers/misc/mediatek/mmdvfs \
+                   drivers/misc/mediatek/perf \
+                   drivers/misc/mediatek/smi \
+                   drivers/misc/mediatek/tee_sanity \
                    drivers/misc/mediatek/timer/timesync \
-                   drivers/mmc/host/mediatek/ComboA drivers/phy/mediatek \
-                   drivers/power/supply/mediatek/battery drivers/scsi/ufs \
+                   drivers/misc/mediatek/video/common/layering_rule_base/v1 \
+                   drivers/misc/mediatek/video/mt6771/dispsys \
+                   drivers/misc/mediatek/video/mt6771/videox \
+                   drivers/mmc/host/mediatek/ComboA \
+                   drivers/phy/mediatek \
+                   drivers/power/supply/mediatek/battery \
+                   drivers/scsi/ufs \
                    drivers/soc/oppo/oppo_criticallog \
-                   drivers/watchdog/mediatek/wdt/common/wdt_v2 include/soc/oppo; do
+                   drivers/staging/android/ion \
+                   drivers/watchdog/mediatek/wdt/common/wdt_v2 \
+                   include/soc/oppo; do
             INC="$INC -I$PWD/$d"
           done
           echo "=== defconfig ===" > ../build.log
