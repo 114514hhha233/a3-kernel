@@ -48,10 +48,10 @@ jobs:
                    drivers/misc/mediatek/emi/mt6771 \
                    drivers/misc/mediatek/ext_disp/mt6771 \
                    drivers/misc/mediatek/freqhopping/mt6771 \
-                   drivers/misc/mediatek/gud/500/MobiCoreDriver \
-                   drivers/misc/mediatek/gud/500/MobiCoreDriver/mci \
-                   drivers/misc/mediatek/gud/500/MobiCoreDriver/public \
-                   drivers/misc/mediatek/gud/500/MobiCoreDriver/public/GP \
+                   drivers/misc/mediatek/gud/410/MobiCoreDriver \
+                   drivers/misc/mediatek/gud/410/MobiCoreDriver/mci \
+                   drivers/misc/mediatek/gud/410/MobiCoreDriver/public \
+                   drivers/misc/mediatek/gud/410/MobiCoreDriver/public/GP \
                    drivers/misc/mediatek/leds \
                    drivers/misc/mediatek/leds/mt6771 \
                    drivers/misc/mediatek/m4u/mt6771 \
