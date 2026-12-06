@@ -268,8 +268,11 @@ vals = m.group(1).split()
 if 'oppo17331_tianma_nt36672_1080p_dsi_vdo' not in vals:
     vals.append('oppo17331_tianma_nt36672_1080p_dsi_vdo')
     s = s[:m.start()] + 'CONFIG_CUSTOM_KERNEL_LCM="%s"' % ' '.join(vals) + s[m.end():]
+# TEE 驱动必须与 A3 原厂安全世界固件（410a V112）同代；用 500 代会在 SMC 上死循环
+s = re.sub(r'(?m)^CONFIG_TRUSTONIC_TEE_VERSION=.*$', 'CONFIG_TRUSTONIC_TEE_VERSION=410', s)
 open(p, 'w').write(s)
 print('  屏列表共 %d 个' % len(vals))
+print('  TEE 驱动代次 -> 410')
 PY
 
 echo "===== 10. 生成 A3 屏驱动 ====="
