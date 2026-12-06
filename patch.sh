@@ -275,6 +275,22 @@ print('  屏列表共 %d 个' % len(vals))
 print('  TEE 驱动代次 -> 410')
 PY
 
+echo "===== 9b. 硬编码 TEE 驱动目录为 410（配置项不可靠）====="
+python3 - <<'PY'
+mk = ('ifeq ($(CONFIG_TRUSTONIC_TEE_SUPPORT),y)\n'
+      '\tobj-$(CONFIG_TRUSTONIC_TEE_SUPPORT) += 410/\n'
+      'endif\n')
+open('drivers/misc/mediatek/gud/Makefile', 'w').write(mk)
+inc = ('ifeq ($(CONFIG_TRUSTONIC_TEE_SUPPORT),y)\n'
+       '    ccflags-y += -I$(srctree)/drivers/misc/mediatek/gud/410/MobiCoreDriver/public\n'
+       '    ccflags-y += -I$(srctree)/drivers/misc/mediatek/gud/410/MobiCoreDriver/public/GP\n'
+       'endif\n')
+open('drivers/misc/mediatek/gud/Makefile.include', 'w').write(inc)
+print('  gud/Makefile -> 410')
+print('  gud/Makefile.include -> 410')
+PY
+grep -n '410/' drivers/misc/mediatek/gud/Makefile || { echo "!! Makefile 未改写"; exit 1; }
+
 echo "===== 10. 生成 A3 屏驱动 ====="
 python3 - <<'PY'
 import re, os
