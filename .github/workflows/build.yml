@@ -103,6 +103,17 @@ jobs:
             exit 1
           fi
 
+      - name: 自检 TEE 驱动代次
+        run: |
+          cd k
+          if strings arch/arm64/boot/Image | grep -q 't-base-MTK-A64-Android-410a'; then
+            echo "TEE=410a OK"
+          else
+            echo "!! 内核里不是 410a，实际是："
+            strings arch/arm64/boot/Image | grep -o 't-base-MTK-A64-Android-[0-9a-zA-Z_]*' | sort -u
+            exit 1
+          fi
+
       - name: 上传内核
         if: success()
         uses: actions/upload-artifact@v4
