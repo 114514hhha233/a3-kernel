@@ -29,8 +29,8 @@ jobs:
       - name: 套用原厂 config 并补三项
         run: |
           cd k
-          cp ../a3_stock_config arch/arm64/configs/a3_stock_config
-          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- a3_stock_config >> ../build.log 2>&1
+          cp ../a3_stock_config arch/arm64/configs/a3_stock_defconfig
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- a3_stock_defconfig >> ../build.log 2>&1
           scripts/config --enable IKCONFIG --enable IKCONFIG_PROC \
                          --enable VT --enable VT_CONSOLE \
                          --enable FRAMEBUFFER_CONSOLE --enable DUMMY_CONSOLE \
@@ -128,3 +128,4 @@ jobs:
           name: build-log-stockcfg
           path: build.log
           if-no-files-found: warn
+
