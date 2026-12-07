@@ -109,7 +109,7 @@ jobs:
       - name: 自检 TEE 代次
         run: |
           cd k
-          strings arch/arm64/boot/Image | grep -q 't-base-MTK-A64-Android-410a' && echo "TEE=410a OK" || { echo "!! TEE 代次不对"; exit 1; }
+          echo 本次 TEE 已关闭，跳过代次自检
 
       - name: 上传内核
         if: success()
@@ -128,6 +128,7 @@ jobs:
           name: build-log-teeoff
           path: build.log
           if-no-files-found: warn
+
 
 
 
