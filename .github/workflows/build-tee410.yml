@@ -1,0 +1,134 @@
+name: build-a3-tee410
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 350
+
+    steps:
+      - name: 取出本仓库
+        uses: actions/checkout@v4
+
+      - name: 安装交叉工具链
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc-aarch64-linux-gnu bc flex bison libssl-dev device-tree-compiler cpio
+
+      - name: 拉取 OPPO 公开内核源码
+        run: |
+          git clone --depth 1 -b oppo/mt6771_r_11 \
+            https://github.com/oppo-source/android_kernel_oppo_mt6771.git k
+
+      - name: 打补丁（补桩 + 关私有特性 + 加 A3 屏驱动）
+        run: bash patch.sh k
+
+      - name: defconfig + 强制正常启动参数
+        run: |
+          cd k
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- oppo6771_defconfig >> ../build.log 2>&1
+          scripts/config --enable DM_VERITY --enable DM_VERITY_FEC \
+                         --enable IKCONFIG --enable IKCONFIG_PROC \
+                         --enable FB --enable VT --enable VT_CONSOLE \
+                         --enable FRAMEBUFFER_CONSOLE --enable DUMMY_CONSOLE \
+                         --enable FONT_8x16 --enable CRYPTO_SHA256 \
+                         --enable CMDLINE_BOOL --enable CMDLINE_EXTEND \
+                         --set-str CMDLINE "androidboot.force_normal_boot=1" \
+                         --set-str TRUSTONIC_TEE_VERSION "410"
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig >> ../build.log 2>&1
+          echo "=== 关键项 ===" | tee -a ../build.log
+          grep -E "^CONFIG_(CMDLINE|TRUSTONIC_TEE_VERSION|DM_VERITY|FRAMEBUFFER_CONSOLE|VT|FB)=" .config | tee -a ../build.log
+          cp .config ../kernel.config
+
+      - name: 编译
+        run: |
+          cd k
+          INC=""
+          for d in drivers/devfreq drivers/extcon/mediatek drivers/gpio \
+                   drivers/misc/mediatek/auxadc \
+                   drivers/misc/mediatek/base/power/spm_v4 \
+                   drivers/misc/mediatek/base/power/ppm_v3/src/mach/mt6771 \
+                   drivers/misc/mediatek/base/power/swpm_v1/mt6771 \
+                   drivers/misc/mediatek/ccu/src/2.0 \
+                   drivers/misc/mediatek/ccu/src/mt6771 \
+                   drivers/misc/mediatek/ccu/src/mt6771/ccu_ext_interface \
+                   drivers/misc/mediatek/cmdq/v3/mt6771 \
+                   drivers/misc/mediatek/debug_latch/plat_dbg_info \
+                   drivers/misc/mediatek/eccci \
+                   drivers/misc/mediatek/eccci/mt6771 \
+                   drivers/misc/mediatek/emi/mt6771 \
+                   drivers/misc/mediatek/ext_disp/mt6771 \
+                   drivers/misc/mediatek/freqhopping/mt6771 \
+                   drivers/misc/mediatek/gud/410/MobiCoreDriver \
+                   drivers/misc/mediatek/gud/410/MobiCoreDriver/mci \
+                   drivers/misc/mediatek/gud/410/MobiCoreDriver/public \
+                   drivers/misc/mediatek/gud/410/MobiCoreDriver/public/GP \
+                   drivers/misc/mediatek/leds \
+                   drivers/misc/mediatek/leds/mt6771 \
+                   drivers/misc/mediatek/m4u/mt6771 \
+                   drivers/misc/mediatek/mmdvfs \
+                   drivers/misc/mediatek/perf \
+                   drivers/misc/mediatek/smi \
+                   drivers/misc/mediatek/tee_sanity \
+                   drivers/misc/mediatek/timer/timesync \
+                   drivers/misc/mediatek/video/common/layering_rule_base/v1.1 \
+                   drivers/misc/mediatek/video/mt6771/dispsys \
+                   drivers/misc/mediatek/video/mt6771/videox \
+                   drivers/mmc/host/mediatek/ComboA \
+                   drivers/phy/mediatek \
+                   drivers/power/supply/mediatek/battery \
+                   drivers/power/supply/oplus \
+                   drivers/scsi/ufs \
+                   drivers/soc/oppo/oppo_criticallog \
+                   drivers/staging/android/ion \
+                   drivers/watchdog/mediatek/wdt/common/wdt_v2 \
+                   include/soc/oppo; do
+            INC="$INC -I$PWD/$d"
+          done
+          FLAGS="-Wno-error -Wno-error=implicit-function-declaration -Wno-error=implicit-int -Wno-error=incompatible-pointer-types -Wno-error=int-conversion -DHIGH_TEMP_AGING=0 $INC"
+          set +e
+          for round in 1 2 3 4 5 6 7 8 9 10; do
+            echo "=== 第 $round 轮 $(date) ===" >> ../build.log
+            make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -k -j$(nproc) \
+                 KCFLAGS="$FLAGS" Image.gz >> ../build.log 2>&1
+            rc=$?
+            echo "=== 第 $round 轮退出码 $rc $(date) ===" >> ../build.log
+            if [ -f arch/arm64/boot/Image.gz ]; then
+              echo "OK: Image.gz（第 $round 轮）"
+              break
+            fi
+            python3 ../autofix.py ../build.log "$PWD" || break
+          done
+          if [ ! -f arch/arm64/boot/Image.gz ]; then
+            echo "!! 没有 Image.gz"
+            grep -E "error:|Error [0-9]|undefined reference" ../build.log | tail -40
+            exit 1
+          fi
+          ls -la arch/arm64/boot/Image.gz
+
+      - name: 自检 TEE 代次
+        run: |
+          cd k
+          strings arch/arm64/boot/Image | grep -q 't-base-MTK-A64-Android-410a' && echo "TEE=410a OK" || { echo "!! TEE 代次不对"; exit 1; }
+
+      - name: 上传内核
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernel-tee410
+          path: |
+            k/arch/arm64/boot/Image.gz
+            kernel.config
+          if-no-files-found: error
+
+      - name: 上传日志
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log-tee410
+          path: build.log
+          if-no-files-found: warn
+
+
