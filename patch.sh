@@ -268,28 +268,28 @@ vals = m.group(1).split()
 if 'oppo17331_tianma_nt36672_1080p_dsi_vdo' not in vals:
     vals.append('oppo17331_tianma_nt36672_1080p_dsi_vdo')
     s = s[:m.start()] + 'CONFIG_CUSTOM_KERNEL_LCM="%s"' % ' '.join(vals) + s[m.end():]
-# TEE 驱动必须与 A3 原厂安全世界固件（410a V112）同代；用 500 代会在 SMC 上死循环
-s = re.sub(r'(?m)^CONFIG_TRUSTONIC_TEE_VERSION=.*$', 'CONFIG_TRUSTONIC_TEE_VERSION=410', s)
+# A3 实验分支：用 500 代驱动（500 内核能过 LK，TEE 死等由 nq.c 补丁兜底）
+s = re.sub(r'(?m)^CONFIG_TRUSTONIC_TEE_VERSION=.*$', 'CONFIG_TRUSTONIC_TEE_VERSION=500', s)
 open(p, 'w').write(s)
 print('  屏列表共 %d 个' % len(vals))
-print('  TEE 驱动代次 -> 410')
+print('  TEE 驱动代次 -> 500 (a3 tee-debug 分支)')
 PY
 
-echo "===== 9b. 硬编码 TEE 驱动目录为 410（配置项不可靠）====="
+echo "===== 9b. 硬编码 TEE 驱动目录为 500（a3 tee-debug 分支）====="
 python3 - <<'PY'
 mk = ('ifeq ($(CONFIG_TRUSTONIC_TEE_SUPPORT),y)\n'
-      '\tobj-$(CONFIG_TRUSTONIC_TEE_SUPPORT) += 410/\n'
+      '\tobj-$(CONFIG_TRUSTONIC_TEE_SUPPORT) += 500/\n'
       'endif\n')
 open('drivers/misc/mediatek/gud/Makefile', 'w').write(mk)
 inc = ('ifeq ($(CONFIG_TRUSTONIC_TEE_SUPPORT),y)\n'
-       '    ccflags-y += -I$(srctree)/drivers/misc/mediatek/gud/410/MobiCoreDriver/public\n'
-       '    ccflags-y += -I$(srctree)/drivers/misc/mediatek/gud/410/MobiCoreDriver/public/GP\n'
+       '    ccflags-y += -I$(srctree)/drivers/misc/mediatek/gud/500/MobiCoreDriver/public\n'
+       '    ccflags-y += -I$(srctree)/drivers/misc/mediatek/gud/500/MobiCoreDriver/public/GP\n'
        'endif\n')
 open('drivers/misc/mediatek/gud/Makefile.include', 'w').write(inc)
-print('  gud/Makefile -> 410')
-print('  gud/Makefile.include -> 410')
+print('  gud/Makefile -> 500')
+print('  gud/Makefile.include -> 500')
 PY
-grep -n '410/' drivers/misc/mediatek/gud/Makefile || { echo "!! Makefile 未改写"; exit 1; }
+grep -n '500/' drivers/misc/mediatek/gud/Makefile || { echo "!! Makefile 未改写"; exit 1; }
 
 echo "===== 10. 生成 A3 屏驱动 ====="
 python3 - <<'PY'
@@ -570,3 +570,74 @@ if n:
     open(p, 'w').write(s.replace(old, new))
 print('  entry.S 替换 %d 处' % n)
 PYEOF
+
+echo "===== 17. A3 调试：500 驱动 nq.c 加探针 + TEE 超时兜底 ====="
+python3 - <<'PYEOF'
+p = 'drivers/misc/mediatek/gud/500/MobiCoreDriver/nq.c'
+s = open(p, encoding='utf8', errors='ignore').read()
+if 'a3_tee_wait' in s:
+    print('  已改，跳过')
+    raise SystemExit(0)
+
+# 1) fc_nsiq 前后加探针
+old1 = '''	/* First empty N-SIQ to setup of the MCI structure */
+	ret = fc_nsiq(0, 0);'''
+new1 = '''	/* First empty N-SIQ to setup of the MCI structure */
+	mc_dev_info("a3: before fc_nsiq\\n");
+	ret = fc_nsiq(0, 0);
+	mc_dev_info("a3: after fc_nsiq ret=%d\\n", ret);'''
+if old1 not in s:
+    raise SystemExit('!! nq.c 锚点1(fc_nsiq) 未命中')
+s = s.replace(old1, new1, 1)
+
+# 2) do-while 加计数 + 前 5 次打印状态
+old2 = '''	do {
+		u32 status = 0;
+		u32 timeslice;
+		ret = fc_info(MC_EXT_INFO_ID_MCI_VERSION, &status, NULL);'''
+new2 = '''	{
+	unsigned int a3_tee_wait = 0;
+	do {
+		u32 status = 0;
+		u32 timeslice;
+		ret = fc_info(MC_EXT_INFO_ID_MCI_VERSION, &status, NULL);
+		if (a3_tee_wait < 5)
+			mc_dev_info("a3: fc_info loop %u status=0x%x ret=%d\\n",
+				    a3_tee_wait, status, ret);'''
+if old2 not in s:
+    raise SystemExit('!! nq.c 锚点2(do-while) 未命中')
+s = s.replace(old2, new2, 1)
+
+# 3) NOT_INITIALIZED 分支里加超时跳出
+old3 = '''			/* No need to loop like mad */
+			if (ret == -EAGAIN)
+				usleep_range(100, 500);
+			break;'''
+new3 = '''			/* No need to loop like mad */
+			if (ret == -EAGAIN)
+				usleep_range(100, 500);
+			if (++a3_tee_wait > 500) {
+				mc_dev_info("a3: TEE init timeout(500), continue anyway\\n");
+				ret = 0;
+				goto out;
+			}
+			break;'''
+if old3 not in s:
+    raise SystemExit('!! nq.c 锚点3(超时) 未命中')
+s = s.replace(old3, new3, 1)
+
+# 4) 补上外层大括号
+old4 = '''	} while (ret == -EAGAIN);
+out:'''
+new4 = '''	} while (ret == -EAGAIN);
+	}
+out:'''
+if old4 not in s:
+    raise SystemExit('!! nq.c 锚点4(闭合) 未命中')
+s = s.replace(old4, new4, 1)
+
+open(p, 'w', encoding='utf8').write(s)
+print('  nq.c 已改造：探针 x2 + status 采样 + 500 次超时兜底')
+PYEOF
+
+echo "===== 完成 ====="
