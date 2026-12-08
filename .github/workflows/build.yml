@@ -48,10 +48,10 @@ jobs:
                    drivers/misc/mediatek/emi/mt6771 \
                    drivers/misc/mediatek/ext_disp/mt6771 \
                    drivers/misc/mediatek/freqhopping/mt6771 \
-                   drivers/misc/mediatek/gud/410/MobiCoreDriver \
-                   drivers/misc/mediatek/gud/410/MobiCoreDriver/mci \
-                   drivers/misc/mediatek/gud/410/MobiCoreDriver/public \
-                   drivers/misc/mediatek/gud/410/MobiCoreDriver/public/GP \
+                   drivers/misc/mediatek/gud/500/MobiCoreDriver \
+                   drivers/misc/mediatek/gud/500/MobiCoreDriver/mci \
+                   drivers/misc/mediatek/gud/500/MobiCoreDriver/public \
+                   drivers/misc/mediatek/gud/500/MobiCoreDriver/public/GP \
                    drivers/misc/mediatek/leds \
                    drivers/misc/mediatek/leds/mt6771 \
                    drivers/misc/mediatek/m4u/mt6771 \
@@ -106,10 +106,10 @@ jobs:
       - name: 自检 TEE 驱动代次
         run: |
           cd k
-          if strings arch/arm64/boot/Image | grep -q 't-base-MTK-A64-Android-410a'; then
-            echo "TEE=410a OK"
+          if strings arch/arm64/boot/Image | grep -q 't-base-MTK-A64-Android-500a'; then
+            echo "TEE=500a OK"
           else
-            echo "!! 内核里不是 410a，实际是："
+            echo "!! 内核里不是 500a，实际是："
             strings arch/arm64/boot/Image | grep -o 't-base-MTK-A64-Android-[0-9a-zA-Z_]*' | sort -u
             exit 1
           fi
