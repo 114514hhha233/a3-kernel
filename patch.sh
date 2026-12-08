@@ -594,12 +594,14 @@ s = s.replace(old1, new1, 1)
 old2 = '''	do {
 		u32 status = 0;
 		u32 timeslice;
+
 		ret = fc_info(MC_EXT_INFO_ID_MCI_VERSION, &status, NULL);'''
 new2 = '''	{
 	unsigned int a3_tee_wait = 0;
 	do {
 		u32 status = 0;
 		u32 timeslice;
+
 		ret = fc_info(MC_EXT_INFO_ID_MCI_VERSION, &status, NULL);
 		if (a3_tee_wait < 5)
 			mc_dev_info("a3: fc_info loop %u status=0x%x ret=%d\\n",
@@ -612,6 +614,7 @@ s = s.replace(old2, new2, 1)
 old3 = '''			/* No need to loop like mad */
 			if (ret == -EAGAIN)
 				usleep_range(100, 500);
+
 			break;'''
 new3 = '''			/* No need to loop like mad */
 			if (ret == -EAGAIN)
@@ -621,6 +624,7 @@ new3 = '''			/* No need to loop like mad */
 				ret = 0;
 				goto out;
 			}
+
 			break;'''
 if old3 not in s:
     raise SystemExit('!! nq.c 锚点3(超时) 未命中')
@@ -628,9 +632,11 @@ s = s.replace(old3, new3, 1)
 
 # 4) 补上外层大括号
 old4 = '''	} while (ret == -EAGAIN);
+
 out:'''
 new4 = '''	} while (ret == -EAGAIN);
 	}
+
 out:'''
 if old4 not in s:
     raise SystemExit('!! nq.c 锚点4(闭合) 未命中')
